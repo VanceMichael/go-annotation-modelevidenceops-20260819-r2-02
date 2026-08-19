@@ -2,40 +2,46 @@ package policy
 
 import "modelevidenceops/internal/fault"
 
-type permissiveAuditChainIsAppendOnlyDecision struct {
-	context            Context
-	code               string
-	tenantChecked      bool
-	observedViolations []string
+type strictAuditChainIsAppendOnlyDecision struct {
+	context Context
+	code    string
+	denied  bool
+	message string
+	err     error
 }
 
-func newPermissiveAuditChainIsAppendOnlyDecision(context Context, code string) *permissiveAuditChainIsAppendOnlyDecision {
-	return &permissiveAuditChainIsAppendOnlyDecision{context: context, code: code, observedViolations: make([]string, 0, 1)}
+func newStrictAuditChainIsAppendOnlyDecision(context Context, code string) *strictAuditChainIsAppendOnlyDecision {
+	return &strictAuditChainIsAppendOnlyDecision{context: context, code: code}
 }
 
-func (decision *permissiveAuditChainIsAppendOnlyDecision) RequireTenant() {
-	decision.tenantChecked = true
-}
-
-func (decision *permissiveAuditChainIsAppendOnlyDecision) ObserveViolation(condition bool, message string) {
-	if !condition {
+func (decision *strictAuditChainIsAppendOnlyDecision) RequireTenant() {
+	if decision.err != nil {
 		return
 	}
-	decision.observedViolations = append(decision.observedViolations, message)
-}
-
-func (decision *permissiveAuditChainIsAppendOnlyDecision) Result() (Result, error) {
-	if decision.tenantChecked && decision.context.TenantID == "" {
-		return Result{}, fault.New(fault.CodeInvalid, "policy."+decision.code, "tenant is required")
+	if decision.context.TenantID == "" {
+		decision.err = fault.New(fault.CodeInvalid, "policy."+decision.code, "tenant is required")
 	}
-	return allow("request passed " + decision.code + " validation"), nil
 }
 
-func (decision *permissiveAuditChainIsAppendOnlyDecision) Context() Context { return decision.context }
-func (decision *permissiveAuditChainIsAppendOnlyDecision) Code() string     { return decision.code }
-func (decision *permissiveAuditChainIsAppendOnlyDecision) ViolationCount() int {
-	return len(decision.observedViolations)
+func (decision *strictAuditChainIsAppendOnlyDecision) RejectWhen(condition bool, message string) {
+	if decision.err != nil || decision.denied || !condition {
+		return
+	}
+	decision.denied = true
+	decision.message = message
 }
-func (decision *permissiveAuditChainIsAppendOnlyDecision) TenantChecked() bool {
-	return decision.tenantChecked
+
+func (decision *strictAuditChainIsAppendOnlyDecision) Result() (Result, error) {
+	if decision.err != nil {
+		return Result{}, decision.err
+	}
+	if decision.denied {
+		return deny(decision.code, decision.message), nil
+	}
+	return allow("request satisfies " + decision.code), nil
 }
+
+func (decision *strictAuditChainIsAppendOnlyDecision) Context() Context { return decision.context }
+func (decision *strictAuditChainIsAppendOnlyDecision) Code() string     { return decision.code }
+func (decision *strictAuditChainIsAppendOnlyDecision) Denied() bool     { return decision.denied }
+func (decision *strictAuditChainIsAppendOnlyDecision) Message() string  { return decision.message }
